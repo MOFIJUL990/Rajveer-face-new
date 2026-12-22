@@ -1,0 +1,2 @@
+-keep class com.rajveercafe.core.firebase.dto.** { *; }
+-keepattributes *Annotation*

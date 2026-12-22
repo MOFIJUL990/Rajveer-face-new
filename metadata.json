@@ -1,0 +1,6 @@
+{
+  "name": "Rajveer Cafe",
+  "description": "Dual-app cafe management system with Customer and Admin Android APKs, real-time Firestore menu sync, verified accounts, expiring table QR tokens, configurable GST billing, counter Cash/UPI payments, RBAC, Cloud Functions, and GitHub Actions CI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

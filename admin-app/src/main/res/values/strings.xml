@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Rajveer Admin</string>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-rajveerc-b384152a-bb11-4271-8bb9-8632da05537b</string>
+</resources>

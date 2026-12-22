@@ -1,0 +1,25 @@
+{
+  "name": "rajveer-cafe-functions",
+  "version": "1.0.0",
+  "description": "Server-side Firebase Cloud Functions for Rajveer Cafe (dual verification, pricing/GST, table QR tokens, idempotent orders/payments, RBAC, FCM).",
+  "engines": {
+    "node": "20"
+  },
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "serve": "npm run build && firebase emulators:start --only functions,firestore",
+    "bootstrap-owner": "npm run build && node lib/scripts/bootstrapOwner.js",
+    "deploy": "firebase deploy --only functions"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.1",
+    "firebase-functions": "^6.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.2"
+  },
+  "private": true
+}

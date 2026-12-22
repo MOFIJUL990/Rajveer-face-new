@@ -1,0 +1,38 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isAuthorizedMenuEditor() {
+      return request.auth != null &&
+        request.auth.token.role in ['OWNER', 'MANAGER', 'STAFF'] &&
+        (
+          request.auth.token.role in ['OWNER', 'MANAGER'] ||
+          request.auth.token.manageMenu == true
+        );
+    }
+
+    function isValidMenuImage() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    // Menu and banner images: readable by authenticated/public app users; writable only by authorized staff
+    match /menu_images/{fileName} {
+      allow read: if true;
+      allow create, update: if isAuthorizedMenuEditor() && isValidMenuImage();
+      allow delete: if isAuthorizedMenuEditor();
+    }
+
+    match /banner_images/{fileName} {
+      allow read: if true;
+      allow create, update: if isAuthorizedMenuEditor() && isValidMenuImage();
+      allow delete: if isAuthorizedMenuEditor();
+    }
+  }
+}

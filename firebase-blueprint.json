@@ -1,0 +1,136 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Customer profile document; privileged verification flags are server-managed only.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "emailVerified": { "type": "boolean" },
+        "phoneVerified": { "type": "boolean" },
+        "accountDisabled": { "type": "boolean" },
+        "preferredOrderType": { "type": "string", "enum": ["DINE_IN", "TAKEAWAY"] },
+        "fcmTokens": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "StaffAccess": {
+      "title": "StaffAccess",
+      "description": "Server-managed owner/manager/staff RBAC document.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "MANAGER", "STAFF"] },
+        "active": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "active"]
+    },
+    "MenuCategory": {
+      "title": "MenuCategory",
+      "description": "Menu category visible to customers when active.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "imageUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "sortOrder", "active"]
+    },
+    "MenuProduct": {
+      "title": "MenuProduct",
+      "description": "Cafe product with integer-paise INR pricing, variants, add-ons, and live availability.",
+      "type": "object",
+      "properties": {
+        "categoryId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "basePricePaise": { "type": "integer" },
+        "veg": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "available": { "type": "boolean" },
+        "imageUrl": { "type": "string" },
+        "prepMinutes": { "type": "integer" },
+        "variants": { "type": "array" },
+        "addOns": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["categoryId", "name", "basePricePaise", "veg", "available"]
+    },
+    "DiningTable": {
+      "title": "DiningTable",
+      "description": "Dine-in table holding SHA-256 hash of rotating expiring QR token.",
+      "type": "object",
+      "properties": {
+        "tableNumber": { "type": "string" },
+        "label": { "type": "string" },
+        "capacity": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "tokenHash": { "type": "string" },
+        "tokenVersion": { "type": "integer" },
+        "tokenExpiresAt": { "type": "string", "format": "date-time" },
+        "rotatedBy": { "type": "string" }
+      },
+      "required": ["tableNumber", "active", "tokenHash", "tokenVersion"]
+    },
+    "CafeOrder": {
+      "title": "CafeOrder",
+      "description": "Server-created order with integer-paise GST breakdown, version lock, and payment status.",
+      "type": "object",
+      "properties": {
+        "orderCode": { "type": "string" },
+        "customerUid": { "type": "string" },
+        "orderType": { "type": "string", "enum": ["DINE_IN", "TAKEAWAY"] },
+        "status": { "type": "string", "enum": ["PLACED", "ACCEPTED", "PREPARING", "READY", "COMPLETED", "CANCELLED"] },
+        "version": { "type": "integer" },
+        "paymentStatus": { "type": "string", "enum": ["PENDING", "PAID", "VOIDED", "REFUND_DUE"] },
+        "grandTotalPaise": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderCode", "customerUid", "orderType", "status", "version", "paymentStatus", "grandTotalPaise"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Append-only counter payment capture or reversal ledger record.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["CAPTURE", "REVERSAL", "ADJUSTMENT"] },
+        "method": { "type": "string", "enum": ["CASH", "UPI"] },
+        "amountPaise": { "type": "integer" },
+        "recordedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "entryType", "method", "amountPaise", "recordedByUid"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Customer profiles" },
+    "/admins/{uid}": { "schema": { "$ref": "#/entities/StaffAccess" }, "description": "Owner & Manager access docs" },
+    "/staff/{uid}": { "schema": { "$ref": "#/entities/StaffAccess" }, "description": "Staff RBAC capability docs" },
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/MenuCategory" }, "description": "Menu categories" },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/MenuProduct" }, "description": "Menu items" },
+    "/banners/{bannerId}": { "schema": "CafeBanner", "description": "Promotional banners" },
+    "/tables/{tableId}": { "schema": { "$ref": "#/entities/DiningTable" }, "description": "Dining tables with hashed rotating QR tokens" },
+    "/coupons/{couponId}": { "schema": "Coupon", "description": "Discount coupons" },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/CafeOrder" }, "description": "Server-validated orders" },
+    "/payments/{paymentId}": { "schema": { "$ref": "#/entities/PaymentRecord" }, "description": "Append-only counter payments" },
+    "/idempotency_keys/{keyHash}": { "schema": "IdempotencyLock", "description": "Server-only transaction locks" },
+    "/notifications/{notificationId}": { "schema": "CafeNotification", "description": "Order & broadcast notifications" },
+    "/settings/{settingId}": { "schema": "TaxSettings", "description": "GST, tax & cafe configuration" },
+    "/audit_logs/{logId}": { "schema": "AuditLogEntry", "description": "Immutable admin audit log" }
+  }
+}

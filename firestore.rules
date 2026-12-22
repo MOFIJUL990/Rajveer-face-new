@@ -1,0 +1,258 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdminActive() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+
+    function isStaffActive() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.active == true;
+    }
+
+    function isAnyStaffOrAdmin() {
+      return isAdminActive() || isStaffActive();
+    }
+
+    function hasStaffPerm(permKey) {
+      return isAdminActive() || (
+        isStaffActive() &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.permissions[permKey] == true
+      );
+    }
+
+    function isOwnerRole() {
+      return isAdminActive() &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'OWNER';
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+        data.userId == request.auth.uid &&
+        data.displayName is string && data.displayName.size() <= 60 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 100)) &&
+        (!('preferredOrderType' in data) || data.preferredOrderType in ['DINE_IN', 'TAKEAWAY']) &&
+        (!('fcmTokens' in data) || (
+          data.fcmTokens is list &&
+          data.fcmTokens.size() <= 10 &&
+          (data.fcmTokens.size() == 0 || data.fcmTokens[0] is string)
+        )) &&
+        (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
+    function isValidCategory(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 160)) &&
+        data.sortOrder is int &&
+        data.active is bool &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500));
+    }
+
+    function isValidProduct(data) {
+      return data.categoryId is string && data.categoryId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        data.basePricePaise is int && data.basePricePaise >= 0 && data.basePricePaise <= 10000000 &&
+        data.veg is bool &&
+        (!('featured' in data) || data.featured is bool) &&
+        data.available is bool &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        (!('prepMinutes' in data) || (data.prepMinutes is int && data.prepMinutes >= 1 && data.prepMinutes <= 120)) &&
+        (!('variants' in data) || (data.variants is list && data.variants.size() <= 12)) &&
+        (!('addOns' in data) || (data.addOns is list && data.addOns.size() <= 20));
+    }
+
+    function isValidCoupon(data) {
+      return data.code is string && data.code.size() >= 2 && data.code.size() <= 32 &&
+        data.type in ['FLAT_PAISE', 'PERCENT_BPS'] &&
+        data.value is int && data.value >= 0 &&
+        data.minOrderPaise is int && data.minOrderPaise >= 0 &&
+        data.maxDiscountPaise is int && data.maxDiscountPaise >= 0 &&
+        data.maxUses is int && data.maxUses >= 1 &&
+        data.usedCount is int && data.usedCount >= 0 &&
+        data.active is bool;
+    }
+
+    function isValidBanner(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200)) &&
+        (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 32)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        data.active is bool &&
+        data.sortOrder is int;
+    }
+
+    // -----------------------------------------------------------------------
+    // 1. Customer Profiles (PII-isolated; verification fields locked to server)
+    // -----------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        (isSignedIn() && request.auth.uid == userId) ||
+        isAdminActive() ||
+        hasStaffPerm('manageCustomers')
+      );
+      allow list: if isAdminActive() || hasStaffPerm('manageCustomers');
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'preferredOrderType', 'fcmTokens', 'createdAt', 'updatedAt']) &&
+        isValidTimestamp(incoming().createdAt) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == existing().userId &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        isValidUserProfile(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'preferredOrderType', 'fcmTokens', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. RBAC Collections (Server-only writes via Admin SDK / Cloud Functions)
+    // -----------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isOwnerRole());
+      allow list: if isOwnerRole();
+      allow write: if false;
+    }
+
+    match /staff/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdminActive());
+      allow list: if isAdminActive();
+      allow write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 3. Public Menu Catalog (Read by signed-in users; edited by authorized staff)
+    // -----------------------------------------------------------------------
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && isSignedIn();
+      allow list: if isSignedIn() && (existing().active == true || hasStaffPerm('manageMenu'));
+      allow create: if isValidId(categoryId) && hasStaffPerm('manageMenu') && isValidCategory(incoming());
+      allow update: if isValidId(categoryId) && hasStaffPerm('manageMenu') && isValidCategory(incoming());
+      allow delete: if isValidId(categoryId) && hasStaffPerm('manageMenu');
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(productId) && hasStaffPerm('manageMenu') && isValidProduct(incoming());
+      allow update: if isValidId(productId) && hasStaffPerm('manageMenu') && isValidProduct(incoming());
+      allow delete: if isValidId(productId) && hasStaffPerm('manageMenu');
+    }
+
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId) && isSignedIn();
+      allow list: if isSignedIn() && (existing().active == true || hasStaffPerm('manageBanners'));
+      allow create, update: if isValidId(bannerId) && hasStaffPerm('manageBanners') && isValidBanner(incoming());
+      allow delete: if isValidId(bannerId) && hasStaffPerm('manageBanners');
+    }
+
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId) && isSignedIn();
+      allow list: if isSignedIn() && (existing().active == true || hasStaffPerm('manageCoupons'));
+      allow create, update: if isValidId(couponId) && hasStaffPerm('manageCoupons') && isValidCoupon(incoming());
+      allow delete: if isValidId(couponId) && hasStaffPerm('manageCoupons');
+    }
+
+    // -----------------------------------------------------------------------
+    // 4. Tables (Token hashes hidden from customers; writes via rotateTableToken)
+    // -----------------------------------------------------------------------
+    match /tables/{tableId} {
+      allow get: if isValidId(tableId) && isAnyStaffOrAdmin();
+      allow list: if isAnyStaffOrAdmin();
+      allow write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 5. Orders & Payments (STRICTLY server-written via transactional Functions)
+    // -----------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        (isSignedIn() && existing().customerUid == request.auth.uid) ||
+        isAnyStaffOrAdmin()
+      );
+      allow list: if (isSignedIn() && existing().customerUid == request.auth.uid) || isAnyStaffOrAdmin();
+      allow write: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isAnyStaffOrAdmin();
+      allow list: if isAnyStaffOrAdmin();
+      allow write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 6. Server-only Idempotency Locks
+    // -----------------------------------------------------------------------
+    match /idempotency_keys/{keyHash} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. Notifications
+    // -----------------------------------------------------------------------
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (
+        existing().recipientUid == request.auth.uid || existing().recipientUid == 'ALL'
+      );
+      allow list: if isSignedIn() && (
+        existing().recipientUid == request.auth.uid || existing().recipientUid == 'ALL'
+      );
+      allow write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 8. Configurable GST & Tax Settings (read signed-in; write via Function)
+    // -----------------------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // 9. Immutable Audit Logs (Owner/Manager read only; server append-only)
+    // -----------------------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && (isAdminActive() || hasStaffPerm('viewAuditLogs'));
+      allow list: if isAdminActive() || hasStaffPerm('viewAuditLogs');
+      allow write: if false;
+    }
+  }
+}

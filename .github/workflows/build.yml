@@ -1,0 +1,212 @@
+name: Rajveer Cafe CI/CD
+
+on:
+  push:
+    branches: ["main", "develop"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Shared Domain Unit Tests & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run shared pricing & domain unit tests
+        run: ./gradlew :core:common:testDebugUnitTest --stacktrace
+
+  build-customer-debug:
+    name: Build Customer APK (Debug)
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Decode and validate Customer google-services.json
+        env:
+          GS_JSON: ${{ secrets.GOOGLE_SERVICES_CUSTOMER_JSON }}
+        run: |
+          if [ -z "$GS_JSON" ]; then
+            echo "::error::Missing required secret GOOGLE_SERVICES_CUSTOMER_JSON. Refusing to build a crashing APK without Firebase config."
+            exit 1
+          fi
+          echo "$GS_JSON" | base64 -d > customer-app/google-services.json
+          python3 - <<'PY'
+          import json, sys
+          with open("customer-app/google-services.json") as f:
+              data = json.load(f)
+          expected = "com.rajveercafe.customer"
+          pkgs = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in data.get("client", [])
+          ]
+          if expected not in pkgs:
+              print(f"::error::customer-app/google-services.json does not contain package_name '{expected}'. Found: {pkgs}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Validated customer-app/google-services.json for {expected} (project: {data.get('project_info', {}).get('project_id')})")
+          PY
+      - name: Build Rajveer Cafe Customer Debug APK
+        run: ./gradlew :customer-app:assembleDebug -PrequireGoogleServices=true --stacktrace
+      - name: Verify Customer Debug APK signature
+        run: |
+          APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+          "$APKSIGNER" verify --verbose customer-app/build/outputs/apk/debug/*.apk
+      - name: Upload Rajveer-Cafe-Customer-APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rajveer-Cafe-Customer-APK
+          path: customer-app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Clean up decoded google-services.json
+        if: always()
+        run: rm -f customer-app/google-services.json
+
+  build-admin-debug:
+    name: Build Admin APK (Debug)
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Decode and validate Admin google-services.json
+        env:
+          GS_JSON: ${{ secrets.GOOGLE_SERVICES_ADMIN_JSON }}
+        run: |
+          if [ -z "$GS_JSON" ]; then
+            echo "::error::Missing required secret GOOGLE_SERVICES_ADMIN_JSON. Refusing to build a crashing APK without Firebase config."
+            exit 1
+          fi
+          echo "$GS_JSON" | base64 -d > admin-app/google-services.json
+          python3 - <<'PY'
+          import json, sys
+          with open("admin-app/google-services.json") as f:
+              data = json.load(f)
+          expected = "com.rajveercafe.admin"
+          pkgs = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in data.get("client", [])
+          ]
+          if expected not in pkgs:
+              print(f"::error::admin-app/google-services.json does not contain package_name '{expected}'. Found: {pkgs}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Validated admin-app/google-services.json for {expected} (project: {data.get('project_info', {}).get('project_id')})")
+          PY
+      - name: Build Rajveer Cafe Admin Debug APK
+        run: ./gradlew :admin-app:assembleDebug -PrequireGoogleServices=true --stacktrace
+      - name: Verify Admin Debug APK signature
+        run: |
+          APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+          "$APKSIGNER" verify --verbose admin-app/build/outputs/apk/debug/*.apk
+      - name: Upload Rajveer-Cafe-Admin-APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rajveer-Cafe-Admin-APK
+          path: admin-app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Clean up decoded google-services.json
+        if: always()
+        run: rm -f admin-app/google-services.json
+
+  build-signed-releases:
+    name: Build Signed Release APKs
+    runs-on: ubuntu-latest
+    needs: [build-customer-debug, build-admin-debug]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      GS_CUSTOMER: ${{ secrets.GOOGLE_SERVICES_CUSTOMER_JSON }}
+      GS_ADMIN: ${{ secrets.GOOGLE_SERVICES_ADMIN_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Validate signing secrets, Firebase configs, and build signed APKs
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "Release signing secrets not configured; skipping signed release builds."
+            exit 0
+          fi
+          if [ -z "$GS_CUSTOMER" ] || [ -z "$GS_ADMIN" ]; then
+            echo "::error::Both GOOGLE_SERVICES_CUSTOMER_JSON and GOOGLE_SERVICES_ADMIN_JSON are required for release APKs."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "$GS_CUSTOMER" | base64 -d > customer-app/google-services.json
+          echo "$GS_ADMIN" | base64 -d > admin-app/google-services.json
+
+          python3 - <<'PY'
+          import json, sys
+          checks = [
+              ("customer-app/google-services.json", "com.rajveercafe.customer"),
+              ("admin-app/google-services.json", "com.rajveercafe.admin"),
+          ]
+          for path, expected in checks:
+              with open(path) as f:
+                  data = json.load(f)
+              pkgs = [
+                  c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+                  for c in data.get("client", [])
+              ]
+              if expected not in pkgs:
+                  print(f"::error::{path} does not contain package_name '{expected}'. Found: {pkgs}", file=sys.stderr)
+                  sys.exit(1)
+          print("Validated both release google-services.json files.")
+          PY
+
+          export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          export STORE_PASSWORD="$KEYSTORE_PASSWORD"
+          export KEY_ALIAS="$KEY_ALIAS"
+          export KEY_PASSWORD="$KEY_PASSWORD"
+
+          ./gradlew :customer-app:assembleRelease -PrequireGoogleServices=true --stacktrace
+          ./gradlew :admin-app:assembleRelease -PrequireGoogleServices=true --stacktrace
+      - name: Verify signed Release APK signatures
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+          "$APKSIGNER" verify --verbose customer-app/build/outputs/apk/release/*.apk
+          "$APKSIGNER" verify --verbose admin-app/build/outputs/apk/release/*.apk
+      - name: Upload signed Customer Release APK
+        if: env.KEYSTORE_BASE64 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rajveer-Cafe-Customer-Release-APK
+          path: customer-app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload signed Admin Release APK
+        if: env.KEYSTORE_BASE64 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rajveer-Cafe-Admin-Release-APK
+          path: admin-app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Always scrub temporary keystore and configs
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks" customer-app/google-services.json admin-app/google-services.json
